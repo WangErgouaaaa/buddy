@@ -60,7 +60,7 @@ return [
 
 - [ ] **Step 4: Align only stale fixtures with the configured thresholds and detector scopes**
 
-In `detectors.test.ts`, make the below-threshold load-bearing fixture contain one incoming dependency, make the below-minimum chain contain two nodes and one dependency, and add challenge edges so every qualifying sub-chain in the challenged-chain fixture is challenged. Update numeric wording in test names and comments to reference the current configured thresholds.
+In `detectors.test.ts`, make the positive load-bearing, well-sourced, and grounded-premise fixtures exercise their exact configured boundaries of 2, 2, and 1 qualifying edges, and assert the reported downstream counts. Make the below-threshold load-bearing fixture contain one incoming dependency, make the below-minimum chain contain two nodes and one dependency, and add challenge edges so every qualifying sub-chain in the challenged-chain fixture is challenged. Update numeric wording in test names and comments to reference the current configured thresholds.
 
 In both pipeline suites, use an assistant anchor for the generic `load_bearing_vibes` fixture so it does not also satisfy the user-only `echo_chamber` detector. Keep every finding assertion unchanged.
 
