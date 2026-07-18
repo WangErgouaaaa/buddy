@@ -15,8 +15,15 @@ Commands:
 if (subcommand === 'doctor') {
   await import('./doctor-cli.js');
 } else if (subcommand === 'graph') {
+  const graphArgs = process.argv.slice(3);
+  if (graphArgs.includes('--help') || graphArgs.includes('-h')) {
+    console.log(`Usage: buddy graph [session-id] [--out <path>] [--open]
+
+Generate an interactive HTML view of Buddy's reasoning graph.`);
+    process.exit(0);
+  }
   const { runGraphCommand } = await import('./graph-cli.js');
-  process.exit(runGraphCommand(process.argv.slice(3)));
+  process.exit(runGraphCommand(graphArgs));
 } else if (subcommand === 'onboard') {
   await import('./onboard.js');
 } else {

@@ -192,21 +192,22 @@ git commit -m "Keep Doctor expectations aligned with its diagnostic inventory" \
 
 **Files:**
 - Create: `src/__tests__/graph-cli.test.ts`
-- Modify: `src/lib/reasoning/graph-viz.ts:563-570`
+- Modify: `src/cli/buddy.ts:17-20`
 
 - [ ] **Step 1: Add a real process-boundary regression test**
 
 Create a test that builds a temporary working directory, spawns:
 
 ```typescript
+const dbPath = join(cwd, 'missing.db');
 spawnSync('node', [CLI, 'graph', '--help'], {
   cwd,
-  env: { ...process.env, HOME: cwd, BUDDY_DB_PATH: join(cwd, 'missing.db') },
+  env: { ...process.env, HOME: cwd, BUDDY_DB_PATH: dbPath },
   encoding: 'utf8',
 });
 ```
 
-Assert exit status `0`, stdout contains `Usage: buddy graph`, stderr is empty, and the temporary directory contains no `.html` file. Clean the temporary directory in `finally`.
+Assert exit status `0`, stdout contains `Usage: buddy graph`, stderr is empty, `dbPath` does not exist, and the temporary directory contains no `.html` file. Clean the temporary directory in `finally`.
 
 - [ ] **Step 2: Build and verify the new test fails for the intended reason**
 
@@ -218,31 +219,34 @@ env -u NO_COLOR HOME=/tmp/buddy-candidate-home CI=1 ./node_modules/.bin/vitest r
   src/__tests__/graph-cli.test.ts
 ```
 
-Expected: FAIL because `--help` is parsed as a session ID and the CLI attempts to open the missing database.
+Expected: FAIL because importing `graph-cli` loads `schema.ts`, which creates the missing database before the command can handle `--help`.
 
 - [ ] **Step 3: Add the minimal help guard**
 
-At the start of `runBuddyGraphCli`, add:
+In the `buddy.ts` graph branch, handle help before the dynamic `graph-cli` import and its schema side effects:
 
 ```typescript
-if (argv.includes('--help') || argv.includes('-h')) {
+const graphArgs = process.argv.slice(3);
+if (graphArgs.includes('--help') || graphArgs.includes('-h')) {
   console.log(`Usage: buddy graph [session-id] [--out <path>] [--open]
 
 Generate an interactive HTML view of Buddy's reasoning graph.`);
-  return 0;
+  process.exit(0);
 }
+const { runGraphCommand } = await import('./graph-cli.js');
+process.exit(runGraphCommand(graphArgs));
 ```
 
 - [ ] **Step 4: Rebuild and verify the regression test passes**
 
 Run the command from Step 2.
 
-Expected: PASS with no HTML artifact.
+Expected: PASS with no database or HTML artifact.
 
 - [ ] **Step 5: Commit the Graph CLI repair**
 
 ```bash
-git add src/lib/reasoning/graph-viz.ts src/__tests__/graph-cli.test.ts
+git add src/cli/buddy.ts src/__tests__/graph-cli.test.ts
 git commit -m "Make graph help informational instead of generating output" \
   -m "The graph parser treated every unknown argument as a session id, so --help opened the database and wrote an HTML file. Handle standard help flags before parsing." \
   -m "Constraint: Keep the existing positional session-id syntax." \
@@ -343,4 +347,3 @@ Expected: only the planned source, tests, lockfile, and this plan are present.
 - [ ] **Step 4: Recheck the installed runtime fingerprint**
 
 Verify `/data/agent/home/.codex/config.toml`, `/data/agent/home/.buddy/server/dist/server/index.js`, `/data/agent/home/.buddy/server/package.json`, and installed Git HEAD match the recorded pre-change values.
-
