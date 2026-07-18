@@ -202,12 +202,12 @@ export function runAllDetectors(graph: SessionGraph): Finding[] {
   if (graph.nodes.size < REASONING_CONFIG.COLD_START_MIN_CLAIMS) return [];
   const scratch = makeChainScratch();
   return [
+    ...detectEchoChamber(graph),
     ...detectLoadBearingVibes(graph),
     ...detectUnchallengedChain(graph, scratch),
-    ...detectEchoChamber(graph),
     ...detectUnverifiedHedge(graph),
+    ...detectGroundedPremiseAdopted(graph),
     ...detectWellSourcedLoadBearer(graph),
     ...detectProductiveStressTest(graph, scratch),
-    ...detectGroundedPremiseAdopted(graph),
   ];
 }
