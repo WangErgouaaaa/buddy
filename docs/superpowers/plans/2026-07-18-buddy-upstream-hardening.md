@@ -4,7 +4,7 @@
 
 **Goal:** Make the current upstream Buddy candidate build, test, package, and audit cleanly without changing the installed runtime.
 
-**Architecture:** Keep every fix at its existing boundary: detector ordering in `runAllDetectors`, Penguin template padding in `species.ts`, diagnostic expectations in `doctor.test.ts`, and graph help handling in `runBuddyGraphCli`. Refresh only the lockfile for dependency advisories; do not add dependencies or new abstractions.
+**Architecture:** Keep every fix at its existing boundary: detector ordering in `runAllDetectors`, Penguin template padding in `species.ts`, diagnostic expectations in `doctor.test.ts`, and graph help handling in `buddy.ts` before the dynamic graph import. Refresh only the lockfile for dependency advisories; do not add dependencies or new abstractions.
 
 **Tech Stack:** TypeScript, Node.js 22, Vitest, npm, better-sqlite3, CodeGraph.
 
@@ -15,7 +15,8 @@
 **Files:**
 - Modify: `src/lib/reasoning/detectors.ts:201-212`
 - Modify: `src/__tests__/reasoning/detectors.test.ts:60-180`
-- Test: `src/__tests__/reasoning/pipeline-per-detector.test.ts`
+- Modify: `src/__tests__/reasoning/pipeline-per-detector.test.ts:42-59`
+- Modify: `src/__tests__/reasoning/pipeline.test.ts:18-34`
 
 - [ ] **Step 1: Verify the existing focused failures**
 
@@ -24,7 +25,8 @@ Run:
 ```bash
 env -u NO_COLOR HOME=/tmp/buddy-candidate-home CI=1 ./node_modules/.bin/vitest run \
   src/__tests__/reasoning/detectors.test.ts \
-  src/__tests__/reasoning/pipeline-per-detector.test.ts
+  src/__tests__/reasoning/pipeline-per-detector.test.ts \
+  src/__tests__/reasoning/pipeline.test.ts
 ```
 
 Expected: five failures, including `fires echo_chamber` receiving `load_bearing_vibes` and `fires grounded_premise_adopted` receiving `well_sourced_load_bearer`.
@@ -56,22 +58,25 @@ return [
 ];
 ```
 
-- [ ] **Step 4: Align only stale unit fixtures with the configured thresholds**
+- [ ] **Step 4: Align only stale fixtures with the configured thresholds and detector scopes**
 
 In `detectors.test.ts`, make the below-threshold load-bearing fixture contain one incoming dependency, make the below-minimum chain contain two nodes and one dependency, and add challenge edges so every qualifying sub-chain in the challenged-chain fixture is challenged. Update numeric wording in test names and comments to reference the current configured thresholds.
+
+In both pipeline suites, use an assistant anchor for the generic `load_bearing_vibes` fixture so it does not also satisfy the user-only `echo_chamber` detector. Keep every finding assertion unchanged.
 
 - [ ] **Step 5: Verify the Guard tests are green**
 
 Run the command from Step 1.
 
-Expected: both test files pass with zero failures.
+Expected: all three test files pass with zero failures.
 
 - [ ] **Step 6: Commit the Guard repair**
 
 ```bash
 git add src/lib/reasoning/detectors.ts \
   src/__tests__/reasoning/detectors.test.ts \
-  src/__tests__/reasoning/pipeline-per-detector.test.ts
+  src/__tests__/reasoning/pipeline-per-detector.test.ts \
+  src/__tests__/reasoning/pipeline.test.ts
 git commit -m "Keep specific Guard findings reachable after threshold tuning" \
   -m "Lower thresholds made generic findings shadow echo-chamber and grounded-premise findings. Preserve the tuned thresholds while ordering specific detectors first and aligning stale fixtures." \
   -m "Constraint: Preserve the seven existing finding types and selection API." \
