@@ -561,6 +561,13 @@ export function generateBuddyGraph(options: {
 }
 
 export function runBuddyGraphCli(argv: string[]): number {
+  if (argv.includes('--help') || argv.includes('-h')) {
+    console.log(`Usage: buddy graph [session-id] [--out <path>] [--open]
+
+Generate an interactive HTML view of Buddy's reasoning graph.`);
+    return 0;
+  }
+
   const { sessionId, outPath, open } = parseArgs(argv);
   const result = generateBuddyGraph({ sessionId, outPath, open });
   console.log(`Buddy graph written to ${result.outPath}`);
