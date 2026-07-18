@@ -575,7 +575,8 @@ const PENGUIN_MOTION_KEYFRAMES: PenguinMotionKeyframe[] = [
 ];
 
 function padPenguinLine(raw: string): string {
-  return raw.padEnd(PENGUIN_FRAME_WIDTH, ' ');
+  const renderedLength = raw.replaceAll('{E}', 'E').length;
+  return raw + ' '.repeat(Math.max(0, PENGUIN_FRAME_WIDTH - renderedLength));
 }
 
 function renderPenguinTemplateFrame(frame: PenguinMotionKeyframe): string[] {

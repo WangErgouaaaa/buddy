@@ -100,9 +100,9 @@ describe('Penguin generated motion', () => {
     const right = renderSprite(bones, 3).join('\n');
 
     expect(neutral).toContain('/(   )\\');
-    expect(left).toContain('_/|   )\\');
-    expect(tucked).toContain('|(   )|');
-    expect(right).toContain('/(   |\\_');
+    expect(left).toContain('//  )/');
+    expect(tucked).toContain('/(   )\\');
+    expect(right).toContain('\\(  \\\\');
     expect(left).not.toEqual(right);
   });
 });
