@@ -2,6 +2,30 @@
 
 All notable changes to this project will follow [Semantic Versioning](https://semver.org/).
 
+## [1.1.0] - Unreleased
+
+### Added
+- **Buddy reasoning graph CLI** (PR #124) — new `buddy graph` command generates an interactive HTML visualization of Buddy's guard-mode reasoning graph from `~/.buddy/buddy.db`. Supports full-graph and session-scoped output, optional `--out` paths, and `--open` browser launch.
+- **Codex skill for graph generation** — added `.codex/skills/buddy-graph` so Codex can invoke the graph workflow through the Buddy CLI instead of adding an MCP tool.
+- **Claude Code project command** — added `.claude/commands/buddy-graph.md` so Buddy contributors can run `/project:buddy-graph` inside the Buddy repo.
+- **Claude Code global `/buddy-graph` install** — Buddy installers now write `~/.claude/commands/buddy-graph.md` (macOS/Linux and Windows), so installed Buddy users can invoke `/buddy-graph` from any project in Claude Code.
+- **Guard-mode graph stays alive in long sessions (Claude Code + Codex)** — the extraction instruction normally rides home only in the `buddy_observe` response, so when the host stops calling `buddy_observe` past ~100k tokens of context it also stops receiving the reminder, and the reasoning graph goes silent mid-session. Buddy's `UserPromptSubmit` hook (now registered **synchronously** so the host folds its stdout into context — the installer upgrades older async registrations) re-injects the extraction instruction after `REASONING_CONFIG.REINJECT_AFTER_SILENT_TURNS` consecutive turns with no new claims, pulling the host back. Turn-driven and scoped to the current project session (not observe-seq, which freezes when the host goes silent); resets the moment a claim lands; gated behind a cheap status-file check so guard-mode-off users pay no DB cost. **No second LLM call, no API key, no outbound dependency.** A re-injection→recovery metric is recorded and surfaced in `buddy_doctor`. The same compiled hook is wired into both Claude Code (`~/.claude/settings.json`) and Codex (`~/.codex/hooks.json`), which route hook stdout to model context identically. Cursor/Copilot don't yet expose that contract, so on those hosts long-session silence is surfaced via the doctor's inert-guard warning rather than auto-recovered (the same handler drops in when they add the hook). Validated on real transcripts (3 projects × 2 Anthropic models, N=15, claims graded for substantiveness, controls valid incl. at 150k): with the instruction only in the distant system block, substantive extraction falls to ~0% at 150k (opus emits nothing at any length); re-injection in the shipped placement recovers it to 60–100%. Directional, not universal — see `src/lib/reasoning/DESIGN.md`. Note: an existing guard-mode-on companion's re-injection activates on the next `buddy_observe`/status write (when `guard_mode` is first mirrored into the status file) — a one-cycle self-heal, not a regression. The shared `buddy.db` now uses **WAL journaling** so the hook and MCP-server processes don't block each other; this adds `buddy.db-wal`/`buddy.db-shm` sidecar files — if you sync `~/.buddy` across machines, they must travel with the main DB.
+- **`convention` basis** (ported from slimemold) — for stipulated practice/policy by a named actor ("this project uses X", "agents must Y"), correct-by-fiat for its scope; distinct from `definition` (what a term *means*) and `vibes`/`research` (factual claims about a named thing). The observer instruction now carries slimemold's ordered basis decision tree and the v8 precision distinctions, so the host classifies claims more reliably.
+
+### Changed
+- **Cross-host graph workflow is CLI-backed, not MCP-backed** — graph visualization ships as a Buddy CLI + host wrappers (Codex skill and Claude commands), avoiding any new MCP tool/schema overhead.
+
+### Upgrade notes
+- Re-run the Buddy installer to get the global Claude Code `/buddy-graph` command and the latest `buddy graph` CLI:
+```bash
+# macOS/Linux
+curl -fsSL https://raw.githubusercontent.com/fiorastudio/buddy/master/install.sh | bash
+
+# Windows
+irm https://raw.githubusercontent.com/fiorastudio/buddy/master/install.ps1 | iex
+```
+- After reinstalling, Claude Code users can run `/buddy-graph` from any project, and Buddy users can also call `buddy graph` directly from the shell.
+
 ## [1.0.6] - 2026-04-29
 
 ### Added

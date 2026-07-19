@@ -9,8 +9,8 @@ import { db } from '../db/schema.js';
 import { loadCompanion } from './companion.js';
 import { STAT_NAMES, RARITY_STARS } from './types.js';
 import { levelProgress } from './leveling.js';
-import { REASONING_CONFIG, telemetry } from './reasoning/index.js';
-import { basisDistributionHealth } from './reasoning/telemetry.js';
+import { REASONING_CONFIG, telemetry, getReinjectStats } from './reasoning/index.js';
+import { basisDistributionHealth, edgeDistributionHealth } from './reasoning/telemetry.js';
 
 // Shared sentinel — keep in sync with install.sh / install.ps1
 export const PROMPT_SENTINEL_V2 = 'buddy-companion v2';
@@ -625,9 +625,17 @@ function checkReasoningGuardMode(): DiagnosticCheck {
     const extra = stats.claims_received_total > 0
       ? ` · this run: ${stats.claims_received_total} claims, ${stats.findings_surfaced_total} findings`
       : '';
+    // Re-injection efficacy: how often a silent-graph nudge was followed by the
+    // host actually emitting a claim. The signal for whether the in-host fix
+    // works in long sessions (the doctor's observe-seq counters freeze during a
+    // lapse, so this is the only cross-session view of recovery).
+    const ri = getReinjectStats(db, row.id);
+    const reinjectExtra = ri.reinjections_total > 0
+      ? ` · re-injects: ${ri.recoveries_total}/${ri.reinjections_total} recovered`
+      : '';
     return {
       id: 'reasoning.guard', status: 'ok', label: 'Guard mode',
-      detail: `on · ${totalObserves} observes, last claims at seq ${lastClaimsSeq}${extra}`,
+      detail: `on · ${totalObserves} observes, last claims at seq ${lastClaimsSeq}${extra}${reinjectExtra}`,
     };
   } catch {
     return { id: 'reasoning.guard', status: 'fail', label: 'Guard mode', detail: 'DB query failed' };
@@ -708,6 +716,34 @@ function checkReasoningBasisQuality(): DiagnosticCheck {
   }
 }
 
+
+function checkReasoningEdgeQuality(): DiagnosticCheck {
+  try {
+    const row = db.prepare('SELECT guard_mode FROM companions LIMIT 1').get() as any;
+    if (!row || (row.guard_mode ?? 0) === 0) {
+      return { id: 'reasoning.edges', status: 'skip', label: 'Edge diversity', detail: 'Guard mode off' };
+    }
+    const h = edgeDistributionHealth();
+    if (h.sample < 12) {
+      return { id: 'reasoning.edges', status: 'ok', label: 'Edge diversity', detail: 'sample too small (' + h.sample + ' edges this run)' };
+    }
+    const supports = h.counts.supports ?? 0;
+    const contradicts = h.counts.contradicts ?? 0;
+    const questions = h.counts.questions ?? 0;
+    if (h.supportDominant || h.noContradicts) {
+      const parts = [supports + ' supports', questions + ' questions', contradicts + ' contradicts'];
+      return {
+        id: 'reasoning.edges', status: 'warn', label: 'Edge diversity',
+        detail: parts.join(', ') + ' in recent extraction window',
+        suggestion: 'If supports dominate or contradicts never appear, tighten the extraction prompt examples so polite challenge and pushback are labeled as questions/contradicts instead of supports.',
+      };
+    }
+    return { id: 'reasoning.edges', status: 'ok', label: 'Edge diversity', detail: supports + ' supports, ' + questions + ' questions, ' + contradicts + ' contradicts in recent extraction window' };
+  } catch {
+    return { id: 'reasoning.edges', status: 'fail', label: 'Edge diversity', detail: 'DB query failed' };
+  }
+}
+
 // ── Runner ──
 
 export function runDiagnostics(): DiagnosticCheck[] {
@@ -735,6 +771,7 @@ export function runDiagnostics(): DiagnosticCheck[] {
     checkReasoningStorage(),
     checkReasoningRootResolution(),
     checkReasoningBasisQuality(),
+    checkReasoningEdgeQuality(),
   ];
 }
 

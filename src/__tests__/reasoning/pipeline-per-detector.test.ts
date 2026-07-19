@@ -42,7 +42,7 @@ describe('pipeline integration — all 6 detectors end-to-end', () => {
   it('fires load_bearing_vibes', () => {
     const t = seedAndRun({
       claims: [
-        { text: 'we need auth', basis: 'vibes', speaker: 'user', confidence: 'medium', external_id: 'v' },
+        { text: 'we need auth', basis: 'vibes', speaker: 'assistant', confidence: 'medium', external_id: 'v' },
         { text: 'a', basis: 'deduction', speaker: 'assistant', confidence: 'medium', external_id: 'a' },
         { text: 'b', basis: 'deduction', speaker: 'assistant', confidence: 'medium', external_id: 'b' },
         { text: 'c', basis: 'deduction', speaker: 'assistant', confidence: 'medium', external_id: 'c' },
@@ -74,10 +74,8 @@ describe('pipeline integration — all 6 detectors end-to-end', () => {
         { from: 'b', to: 'c', type: 'depends_on' },
       ],
     });
-    // Load-bearing vibes also fires here (p has 1 downstream — only 'a'),
-    // actually no — p has 1 incoming edge only. So only unchallenged_chain
-    // should fire. But load_bearing threshold is ≥3 incoming supports; p
-    // has only 1 incoming. Expect unchallenged_chain.
+    // Load-bearing sees only one downstream edge, below the current ≥2
+    // threshold, so unchallenged_chain remains the only finding.
     expect(t).toBe('unchallenged_chain');
   });
 

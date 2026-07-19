@@ -68,13 +68,36 @@ if ! command -v node &> /dev/null; then
 fi
 
 NODE_BIN="$(command -v node)"
+
+# Prefer system node over app-bundled node (e.g. /Applications/Codex.app/Contents/Resources/node).
+# App-bundled node has macOS code signing restrictions that reject .node native addons
+# compiled/downloaded outside the app bundle (different Team IDs).
+if [[ "$NODE_BIN" == /Applications/*.app/* ]]; then
+  FOUND_SYSTEM_NODE=0
+  for candidate in /opt/homebrew/bin/node /usr/local/bin/node; do
+    if [ -x "$candidate" ]; then
+      echo -e "  ${DIM}Preferring system node ($candidate) over app-bundled ($NODE_BIN)${NC}"
+      NODE_BIN="$candidate"
+      FOUND_SYSTEM_NODE=1
+      break
+    fi
+  done
+  if [ "$FOUND_SYSTEM_NODE" -eq 0 ]; then
+    echo -e "  ${YELLOW}Warning: only app-bundled node found ($NODE_BIN). Native addons may fail due to code signing restrictions.${NC}"
+    echo -e "  ${YELLOW}Install Node.js via Homebrew (brew install node) or from https://nodejs.org for best results.${NC}"
+  fi
+fi
+
 NODE_VERSION=$("$NODE_BIN" -v | cut -d'v' -f2 | cut -d'.' -f1)
 # Always pin the absolute Node path in generated configs so GUI-launched clients
 # (e.g. Claude desktop on macOS) find the correct binary regardless of shell init.
 # nvm/asdf/fnm users: re-run the installer after upgrading Node.
 CONFIG_NODE_BIN="$NODE_BIN"
-if [ "$NODE_VERSION" -lt 18 ]; then
-  echo -e "${YELLOW}Node.js 18+ required. You have $("$NODE_BIN" -v). Please upgrade.${NC}"
+# Prepend pinned node's directory to PATH so bare `npm` and npm's internal
+# node shebang both resolve to the same runtime as $NODE_BIN.
+export PATH="$(dirname "$NODE_BIN"):$PATH"
+if [ "$NODE_VERSION" -lt 20 ]; then
+  echo -e "${YELLOW}Node.js 20+ required (better-sqlite3 dropped Node 18/19 support). You have $("$NODE_BIN" -v). Please upgrade.${NC}"
   exit 1
 fi
 
@@ -83,12 +106,24 @@ if ! command -v git &> /dev/null; then
   exit 1
 fi
 
-# Clone or update
-if [ -d "$INSTALL_DIR" ]; then
+# Clone or update. A prior install may have left a NON-git directory here
+# (e.g. an npm-package install): 'git pull' fails there and we would silently
+# build stale code. Detect that (and a failed pull) and re-clone. Safe to wipe:
+# the companion DB (~/.buddy/buddy.db) and world.json live in the PARENT dir,
+# not inside ~/.buddy/server.
+need_clone=1
+if [ -d "$INSTALL_DIR/.git" ]; then
   echo "  Updating existing installation..."
-  cd "$INSTALL_DIR"
-  git pull origin master --quiet
-else
+  if git -C "$INSTALL_DIR" pull origin master --quiet; then
+    need_clone=0
+  else
+    echo "  Update failed; re-cloning fresh..."
+  fi
+elif [ -d "$INSTALL_DIR" ]; then
+  echo "  Replacing a non-git install with a fresh clone..."
+fi
+if [ "$need_clone" -eq 1 ]; then
+  rm -rf "$INSTALL_DIR"
   echo "  Cloning Buddy MCP Server..."
   git clone --depth 1 "$REPO" "$INSTALL_DIR" --quiet
 fi
@@ -97,9 +132,36 @@ cd "$INSTALL_DIR"
 
 echo "  Installing dependencies..."
 npm install --quiet 2>/dev/null
-npm rebuild --quiet 2>/dev/null
+
+# Verify native module ABI matches current node. A stale binary from a prior
+# install with a different node version will crash at runtime. Rebuild if
+# needed, then re-verify — a silent half-broken install is worse than failing.
+# CRITICAL: `require('better-sqlite3')` only loads the JS wrapper; the native
+# .node binary (where the ABI lives) loads LAZILY inside `new Database`. Must
+# instantiate a DB to force the addon load, else a mismatched binary passes.
+if ! "$NODE_BIN" -e "const D=require('better-sqlite3');new D(':memory:').close()" 2>/dev/null; then
+  echo "  Rebuilding native module for $("$NODE_BIN" -v)..."
+  npm rebuild better-sqlite3
+  if ! "$NODE_BIN" -e "const D=require('better-sqlite3');new D(':memory:').close()" 2>/dev/null; then
+    echo ""
+    echo -e "${YELLOW}  ✗ better-sqlite3 does not load under node $("$NODE_BIN" -v) ($NODE_BIN) and the rebuild failed.${NC}"
+    echo -e "${YELLOW}    If you use nvm, switch to the node version Buddy should run under (nvm use <version>),${NC}"
+    echo -e "${YELLOW}    then re-run this installer. See the rebuild output above for details.${NC}"
+    exit 1
+  fi
+fi
+
 echo "  Building..."
-npm run build --quiet 2>/dev/null
+npm run build --quiet
+# tsc can exit 0 without emitting (e.g. run where it finds no tsconfig), so
+# verify the build artifact exists rather than trusting the exit code — same
+# "verify, don't trust silent success" lesson as the ABI probe above.
+if [ ! -f "$INSTALL_DIR/dist/server/index.js" ]; then
+  echo ""
+  echo -e "${YELLOW}  ✗ Build produced no output (tsc emitted nothing).${NC}"
+  echo -e "${YELLOW}    Run 'npm run build' in $INSTALL_DIR to see the compiler error.${NC}"
+  exit 1
+fi
 
 # ── Symlink CLI binaries onto PATH ──
 for bin_entry in buddy:buddy.js buddy-doctor:doctor-cli.js; do
@@ -109,7 +171,7 @@ for bin_entry in buddy:buddy.js buddy-doctor:doctor-cli.js; do
     chmod +x "$bin_file"
     ln -sf "$bin_file" "/usr/local/bin/$bin_name" 2>/dev/null \
       || sudo ln -sf "$bin_file" "/usr/local/bin/$bin_name" 2>/dev/null \
-      || echo "  ${YELLOW}Could not symlink $bin_name to /usr/local/bin — add $INSTALL_DIR/dist/cli to your PATH${NC}"
+      || echo -e "  ${YELLOW}Could not symlink $bin_name to /usr/local/bin — add $INSTALL_DIR/dist/cli to your PATH${NC}"
   fi
 done
 
@@ -117,6 +179,8 @@ SERVER_PATH="$INSTALL_DIR/dist/server/index.js"
 CODEX_CONFIGURED=0
 HOOK_PATH="$INSTALL_DIR/dist/hooks/post-tool-handler.js"
 HOOK_COMMAND=$(printf '%q %q' "$CONFIG_NODE_BIN" "$HOOK_PATH")
+PROMPT_HOOK_PATH="$INSTALL_DIR/dist/hooks/prompt-handler.js"
+PROMPT_HOOK_COMMAND=$(printf '%q %q' "$CONFIG_NODE_BIN" "$PROMPT_HOOK_PATH")
 CLAUDE_CONFIGURED=0
 CURSOR_CONFIGURED=0
 COPILOT_CONFIGURED=0
@@ -128,15 +192,43 @@ configure_claude_code() {
   local settings_file="$config_dir/settings.json"
   local user_file="$HOME/.claude.json"
   local stop_hook_path="$INSTALL_DIR/dist/hooks/stop-handler.js"
-  local prompt_hook_path="$INSTALL_DIR/dist/hooks/prompt-handler.js"
   local stop_hook_command
-  local prompt_hook_command
+  local prompt_hook_command="$PROMPT_HOOK_COMMAND"
   local statusline_command
+  local commands_dir="$config_dir/commands"
+  local buddy_graph_command="$commands_dir/buddy-graph.md"
   stop_hook_command=$(printf '%q %q' "$CONFIG_NODE_BIN" "$stop_hook_path")
-  prompt_hook_command=$(printf '%q %q' "$CONFIG_NODE_BIN" "$prompt_hook_path")
   statusline_command=$(printf '%q %q' "$CONFIG_NODE_BIN" "$INSTALL_DIR/dist/statusline-wrapper.js")
 
-  mkdir -p "$config_dir"
+  mkdir -p "$config_dir" "$commands_dir"
+
+  cat > "$buddy_graph_command" <<EOF
+---
+description: Generate and open an interactive visualization of Buddy guard-mode reasoning data using the Buddy CLI.
+---
+
+Run the Buddy graph CLI to visualize the reasoning graph.
+
+If \`$ARGUMENTS\` is present, treat it as optional CLI arguments such as a session ID or \`--out\` path.
+
+\`\`\`bash
+set -euo pipefail
+
+args=()
+if [ -n "${ARGUMENTS:-}" ]; then
+  read -r -a args <<< "$ARGUMENTS"
+fi
+
+if command -v buddy >/dev/null 2>&1; then
+  buddy graph "${args[@]}" --open
+else
+  "$CONFIG_NODE_BIN" "$INSTALL_DIR/dist/cli/buddy.js" graph "${args[@]}" --open
+fi
+\`\`\`
+
+Execute the bash block above, then report the saved graph path and basic graph counts back to the user.
+EOF
+  echo -e "  ${GREEN}✓${NC} Claude Code global /buddy-graph command installed ${DIM}($buddy_graph_command)${NC}"
 
   local registered=0
   if command -v claude &> /dev/null; then
@@ -246,14 +338,30 @@ if (!hasStopHook) {
 
 // UserPromptSubmit — name + mood reactions
 if (!Array.isArray(config.hooks.UserPromptSubmit)) config.hooks.UserPromptSubmit = [];
+// The prompt hook injects guard-mode context via stdout, which Claude Code
+// only captures from SYNCHRONOUS hooks (async hooks are fire-and-forget) — so
+// it must NOT be async. Upgrade any pre-existing async registration in place.
+const PROMPT_SYNC_TIMEOUT = 10;
+let promptHookFixed = false;
 const hasPromptHook = config.hooks.UserPromptSubmit.some(entry =>
   Array.isArray(entry.hooks) &&
   entry.hooks.some(h => matchesHook(h.command, promptHookCommand, promptHookScript))
 );
+for (const entry of config.hooks.UserPromptSubmit) {
+  if (!Array.isArray(entry.hooks)) continue;
+  for (const h of entry.hooks) {
+    if (!matchesHook(h.command, promptHookCommand, promptHookScript)) continue;
+    if (h.async) { delete h.async; promptHookFixed = true; }
+    if ((h.timeout || 0) < PROMPT_SYNC_TIMEOUT) { h.timeout = PROMPT_SYNC_TIMEOUT; promptHookFixed = true; }
+  }
+}
 if (!hasPromptHook) {
   config.hooks.UserPromptSubmit.push({
-    hooks: [{ type: 'command', command: promptHookCommand, async: true, timeout: 3 }]
+    hooks: [{ type: 'command', command: promptHookCommand, timeout: PROMPT_SYNC_TIMEOUT }]
   });
+  changed = true;
+  result.push('prompt:updated');
+} else if (promptHookFixed) {
   changed = true;
   result.push('prompt:updated');
 } else {
@@ -487,30 +595,51 @@ configure_codex_hooks() {
   fi
 
   local result
-  result=$(CODEX_HOOKS_FILE="$config_file" HOOK_COMMAND="$HOOK_COMMAND" "$NODE_BIN" <<'EOJS'
+  result=$(CODEX_HOOKS_FILE="$config_file" HOOK_COMMAND="$HOOK_COMMAND" PROMPT_HOOK_COMMAND="$PROMPT_HOOK_COMMAND" "$NODE_BIN" <<'EOJS'
 const fs = require('fs');
 const path = require('path');
 const hooksPath = process.env.CODEX_HOOKS_FILE;
 const hookCommand = process.env.HOOK_COMMAND;
+const promptHookCommand = process.env.PROMPT_HOOK_COMMAND;
 let config = {};
 try { config = JSON.parse(fs.readFileSync(hooksPath, 'utf-8')); } catch {}
 if (!config.hooks || typeof config.hooks !== 'object') config.hooks = {};
+let changed = false;
+
+// PostToolUse:Bash — review Bash output (existing behaviour).
 if (!Array.isArray(config.hooks.PostToolUse)) config.hooks.PostToolUse = [];
-const groups = config.hooks.PostToolUse;
-let group = groups.find(entry => entry?.matcher === 'Bash' && Array.isArray(entry?.hooks));
-if (!group) {
-  group = { matcher: 'Bash', hooks: [] };
-  groups.push(group);
+const postGroups = config.hooks.PostToolUse;
+let bashGroup = postGroups.find(entry => entry?.matcher === 'Bash' && Array.isArray(entry?.hooks));
+if (!bashGroup) {
+  bashGroup = { matcher: 'Bash', hooks: [] };
+  postGroups.push(bashGroup);
 }
-const hookScript = hookCommand.split(/\s+/).slice(-1)[0];
-const matchesHook = (cmd) => cmd === hookCommand || (typeof cmd === 'string' && cmd.endsWith(hookScript));
-const hasHook = group.hooks.some(h => typeof h?.command === 'string' && matchesHook(h.command));
-if (!hasHook) {
-  group.hooks.push({
-    type: 'command',
-    command: hookCommand,
-    statusMessage: 'Reviewing Bash output',
-  });
+const postScript = hookCommand.split(/\s+/).slice(-1)[0];
+const postMatches = (cmd) => cmd === hookCommand || (typeof cmd === 'string' && cmd.endsWith(postScript));
+if (!bashGroup.hooks.some(h => typeof h?.command === 'string' && postMatches(h.command))) {
+  bashGroup.hooks.push({ type: 'command', command: hookCommand, statusMessage: 'Reviewing Bash output' });
+  changed = true;
+}
+
+// UserPromptSubmit — re-inject the extraction instruction when the graph lapses.
+// Codex routes this hook's stdout into model context just like Claude Code, so
+// the same compiled prompt-handler keeps guard mode alive across both hosts.
+// No matcher (Codex does not match UserPromptSubmit); synchronous so stdout is read.
+if (!Array.isArray(config.hooks.UserPromptSubmit)) config.hooks.UserPromptSubmit = [];
+const promptGroups = config.hooks.UserPromptSubmit;
+let promptGroup = promptGroups.find(entry => Array.isArray(entry?.hooks) && entry?.matcher === undefined);
+if (!promptGroup) {
+  promptGroup = { hooks: [] };
+  promptGroups.push(promptGroup);
+}
+const promptScript = promptHookCommand.split(/\s+/).slice(-1)[0];
+const promptMatches = (cmd) => cmd === promptHookCommand || (typeof cmd === 'string' && cmd.endsWith(promptScript));
+if (!promptGroup.hooks.some(h => typeof h?.command === 'string' && promptMatches(h.command))) {
+  promptGroup.hooks.push({ type: 'command', command: promptHookCommand, timeout: 10 });
+  changed = true;
+}
+
+if (changed) {
   fs.mkdirSync(path.dirname(hooksPath), { recursive: true });
   fs.writeFileSync(hooksPath, JSON.stringify(config, null, 2));
   process.stdout.write('updated');
@@ -521,8 +650,8 @@ EOJS
 )
 
   case "$result" in
-    updated) echo -e "  ${GREEN}✓${NC} Codex CLI PostToolUse hook configured ${DIM}($config_file)${NC}" ;;
-    *)       echo -e "  ${GREEN}✓${NC} Codex CLI PostToolUse hook already configured" ;;
+    updated) echo -e "  ${GREEN}✓${NC} Codex CLI hooks configured ${DIM}($config_file)${NC}" ;;
+    *)       echo -e "  ${GREEN}✓${NC} Codex CLI hooks already configured" ;;
   esac
 }
 
@@ -626,10 +755,11 @@ fi
 # ── Run onboarding wizard ──
 
 ONBOARD_SCRIPT="$INSTALL_DIR/dist/cli/onboard.js"
+
 if [ -f "$ONBOARD_SCRIPT" ] && [ "$NO_ONBOARD" -eq 0 ]; then
   # Let onboard.ts detect TTY itself — don't force /dev/tty
   # (fails in headless SSH, CI, cron where no controlling terminal exists)
-  node "$ONBOARD_SCRIPT" || true
+  "$NODE_BIN" "$ONBOARD_SCRIPT" || true
 elif [ "$NO_ONBOARD" -eq 1 ]; then
   echo -e "  ${DIM}Onboarding skipped (--no-onboard). Run buddy-onboard later to set up.${NC}"
 fi
@@ -649,6 +779,10 @@ if [ "$CODEX_CONFIGURED" -ne 1 ] && command -v codex &> /dev/null; then
   echo ""
   echo -e "  ${YELLOW}!${NC} Codex CLI prompt injection was skipped because Buddy MCP is not configured there yet."
 fi
+echo ""
+echo -e "${BLUE}  💬 Join the Buddy Community!${NC}"
+echo -e "  Connect with other buddy rescuers, share your companion's evolution, and get help on Slack:"
+echo -e "  ${DIM}👉 https://join.slack.com/t/buddy-mcp/shared_invite/zt-3xn6v1qza-R~fgkVCov9sCLZDXh9wErQ${NC}"
 echo ""
 echo -e "  💛 If you like it, star the repo:"
 echo "  github.com/fiorastudio/buddy"

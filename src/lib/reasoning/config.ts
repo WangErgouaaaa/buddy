@@ -30,12 +30,12 @@ export const REASONING_CONFIG = {
   KUDOS_TIE_BREAK_WEIGHT: 0.4,
 
   // Detector-specific thresholds.
-  LOAD_BEARING_MIN_DOWNSTREAM: 3,
-  UNCHALLENGED_CHAIN_MIN_LENGTH: 4,
+  LOAD_BEARING_MIN_DOWNSTREAM: 2,
+  UNCHALLENGED_CHAIN_MIN_LENGTH: 3,
   ECHO_CHAMBER_MIN_SUPPORTS: 2,
-  WELL_SOURCED_MIN_DOWNSTREAM: 3,
-  PRODUCTIVE_STRESS_MIN_CHAIN: 3,
-  GROUNDED_PREMISE_MIN_SUPPORTS: 2,
+  WELL_SOURCED_MIN_DOWNSTREAM: 2,
+  PRODUCTIVE_STRESS_MIN_CHAIN: 2,
+  GROUNDED_PREMISE_MIN_SUPPORTS: 1,
 
   // Claim text cap — matches sanitizeClaim's truncation.
   MAX_CLAIM_TEXT_LENGTH: 240,
@@ -47,6 +47,16 @@ export const REASONING_CONFIG = {
   // Doctor check: guard mode on but zero claims received in the last N observes
   // triggers a "host may not be honoring extraction" warning.
   INERT_GUARD_WARN_OBSERVES: 10,
+
+  // Re-injection: the extraction instruction normally rides home in the
+  // buddy_observe response. But if the host stops calling buddy_observe (the
+  // graph goes silent past ~100k tokens of context), it also stops receiving
+  // that reminder — a self-reinforcing lapse with no recovery path. The
+  // UserPromptSubmit hook fires every turn regardless, so after this many
+  // consecutive turns with no new claims it re-injects the instruction into
+  // fresh context to pull the host back. Lower = faster recovery, more prompt
+  // budget; the counter resets the moment a claim lands.
+  REINJECT_AFTER_SILENT_TURNS: 3,
 
   // Detector latency budget. If detectors exceed this, skip finding injection
   // for this observe (budget measured per-observe, reset each call).
