@@ -25,11 +25,14 @@ function makeCompanion(overrides: Partial<Companion> = {}): Companion {
 describe('renderCard color integration', () => {
   it('sprite lines are wrapped in colorFor escape', () => {
     const companion = makeCompanion({ species: 'Cactus', rarity: 'rare', xp: 0 });
-    const card = renderCard(companion);
-    const expectedColor = colorFor('Cactus', 'rare', 0);
-    // Guard: under NO_COLOR, colorFor returns '' and toContain('') is vacuously true.
-    // Fail loudly if the test env can't actually exercise the colorization path.
-    expect(expectedColor).not.toBe('');
+    const truecolor: TerminalCapabilities = {
+      truecolor: true,
+      ansi256: false,
+      ansi16: false,
+      noColor: false,
+    };
+    const card = renderCard(companion, truecolor);
+    const expectedColor = colorFor('Cactus', 'rare', 0, truecolor);
     expect(card).toContain(expectedColor);
   });
 

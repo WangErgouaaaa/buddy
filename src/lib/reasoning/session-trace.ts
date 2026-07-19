@@ -79,8 +79,15 @@ function resolveClaudeTrace(trace: SessionTrace): boolean {
 }
 
 function resolveCodexTrace(trace: SessionTrace): boolean {
-  const root = join(homedir(), '.codex', 'sessions');
-  for (const file of walkFiles(root, ['.jsonl'], 4)) {
+  const codexHome = process.env.CODEX_HOME || join(homedir(), '.codex');
+  const root = join(
+    codexHome,
+    'sessions',
+    trace.dateBucket.slice(0, 4),
+    trace.dateBucket.slice(4, 6),
+    trace.dateBucket.slice(6, 8),
+  );
+  for (const file of walkFiles(root, ['.jsonl'], 0)) {
     try {
       const lines = readFileSync(file, 'utf-8').split('\n').filter(Boolean).slice(0, 12);
       for (const line of lines) {
