@@ -87,7 +87,7 @@ function resolveCodexTrace(trace: SessionTrace): boolean {
     trace.dateBucket.slice(4, 6),
     trace.dateBucket.slice(6, 8),
   );
-  for (const file of walkFiles(root, ['.jsonl'], 0)) {
+  for (const file of walkFiles(root, ['.jsonl'], 0).sort().reverse()) {
     try {
       const lines = readFileSync(file, 'utf-8').split('\n').filter(Boolean).slice(0, 12);
       for (const line of lines) {
@@ -114,7 +114,7 @@ export function resolveSessionTrace(sessionId: string): SessionTrace {
   if (!parsed) return { sessionId, cwdHash: '', dateBucket: '' };
 
   const trace: SessionTrace = { sessionId, cwdHash: parsed.cwdHash, dateBucket: parsed.dateBucket };
-  if (resolveClaudeTrace(trace)) return trace;
-  if (resolveCodexTrace(trace)) return trace;
+  resolveClaudeTrace(trace);
+  resolveCodexTrace(trace);
   return trace;
 }
