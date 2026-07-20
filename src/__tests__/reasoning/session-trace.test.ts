@@ -11,6 +11,7 @@ describe('resolveSessionTrace', () => {
   beforeEach(() => {
     home = mkdtempSync(join(tmpdir(), 'buddy-session-trace-'));
     vi.stubEnv('HOME', home);
+    vi.stubEnv('CODEX_HOME', join(home, '.codex'));
   });
 
   afterEach(() => {
@@ -22,7 +23,9 @@ describe('resolveSessionTrace', () => {
     dateBucket: string,
     cwd: string,
     codexHome: string = join(home, '.codex'),
-  ): void {
+    filename: string = 'rollout.jsonl',
+    sessionId: string = 'codex-session',
+  ): string {
     const dateDir = join(
       codexHome,
       'sessions',
@@ -31,10 +34,9 @@ describe('resolveSessionTrace', () => {
       dateBucket.slice(6, 8),
     );
     mkdirSync(dateDir, { recursive: true });
-    writeFileSync(
-      join(dateDir, 'rollout.jsonl'),
-      `${JSON.stringify({ type: 'session_meta', payload: { id: 'codex-session', cwd } })}\n`,
-    );
+    const file = join(dateDir, filename);
+    writeFileSync(file, `${JSON.stringify({ type: 'session_meta', payload: { id: sessionId, cwd } })}\n`);
+    return file;
   }
 
   it('parses session id shape even when no metadata file is found', () => {
@@ -78,5 +80,30 @@ describe('resolveSessionTrace', () => {
     expect(trace.source).toBe('codex');
     expect(trace.cwd).toBe(cwd);
     expect(trace.codexSessionFile).toContain(codexHome);
+  });
+
+  it('keeps Claude metadata and selects the newest matching Codex rollout', () => {
+    const cwd = '/workspace/shared-host';
+    const dateBucket = '20260512';
+    const claudeDir = join(home, '.claude', 'sessions');
+    mkdirSync(claudeDir, { recursive: true });
+    writeFileSync(join(claudeDir, 'session.json'), JSON.stringify({ cwd }));
+
+    writeCodexSession(dateBucket, cwd, undefined, 'rollout-2026-05-12T10-00-00.jsonl', 'older-codex');
+    const current = writeCodexSession(
+      dateBucket,
+      cwd,
+      undefined,
+      'rollout-2026-05-12T12-00-00.jsonl',
+      'current-codex',
+    );
+
+    const trace = resolveSessionTrace(
+      deriveSessionId(cwd, Date.UTC(2026, 4, 12, 12, 0, 0)),
+    );
+
+    expect(trace.claudeSessionFile).toContain('.claude/sessions');
+    expect(trace.codexSessionFile).toBe(current);
+    expect(trace.codexSessionId).toBe('current-codex');
   });
 });
